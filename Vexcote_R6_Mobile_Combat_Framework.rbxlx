@@ -1,0 +1,455 @@
+<?xml version='1.0' encoding='utf-8'?>
+<roblox version="4"><External null="true" /><Item class="ReplicatedStorage" referent="RBX1"><Properties><string name="Name">ReplicatedStorage</string></Properties><Item class="Folder" referent="RBX2"><Properties><string name="Name">CombatAssets</string></Properties><Item class="ModuleScript" referent="RBX3"><Properties><string name="Name">R6Keyframes</string><ProtectedString name="Source">-- Editable procedural R6 keyframes.
+-- Each pose is a timestamped Motor6D.Transform target. Replace/add frames to customize moves.
+-- Times are seconds from animation start; CFrame.Angles uses radians.
+local K = {}
+local function cf(x,y,z,rx,ry,rz)
+    return CFrame.new(x or 0,y or 0,z or 0) * CFrame.Angles(rx or 0,ry or 0,rz or 0)
+end
+
+K.Moves = {
+    Light1 = {
+        Duration = 0.34,
+        Frames = {
+            {Time=0.00, RightShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+            {Time=0.10, RightShoulder=cf(0,0,0,-0.9,0.2,0), RootJoint=cf(0,0,0,0,-0.12,0)},
+            {Time=0.18, RightShoulder=cf(0,0,0,0.15,0.0,0), RootJoint=cf(0,0,0,0,0.1,0)},
+            {Time=0.34, RightShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+        }
+    },
+    Light2 = {
+        Duration = 0.36,
+        Frames = {
+            {Time=0.00, LeftShoulder=cf(0,0,0,0,0,0)},
+            {Time=0.10, LeftShoulder=cf(0,0,0,-0.95,-0.18,0)},
+            {Time=0.19, LeftShoulder=cf(0,0,0,0.12,0,0)},
+            {Time=0.36, LeftShoulder=cf(0,0,0,0,0,0)},
+        }
+    },
+    Light3 = {
+        Duration = 0.38,
+        Frames = {
+            {Time=0.00, RightShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+            {Time=0.12, RightShoulder=cf(0,0,0,-1.15,0.25,0), RootJoint=cf(0,0,0,0,-0.18,0)},
+            {Time=0.21, RightShoulder=cf(0,0,0,0.25,0,0), RootJoint=cf(0,0,0,0,0.18,0)},
+            {Time=0.38, RightShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+        }
+    },
+    Light4 = {
+        Duration = 0.52,
+        Frames = {
+            {Time=0.00, RightShoulder=cf(0,0,0,0,0,0), LeftShoulder=cf(0,0,0,0,0,0)},
+            {Time=0.14, RightShoulder=cf(0,0,0,-1.35,0.25,0), LeftShoulder=cf(0,0,0,-0.25,0,0), RootJoint=cf(0,0,0,0,-0.2,0)},
+            {Time=0.25, RightShoulder=cf(0,0,0,0.35,0,0), LeftShoulder=cf(0,0,0,0.15,0,0), RootJoint=cf(0,0,0,0,0.25,0)},
+            {Time=0.52, RightShoulder=cf(0,0,0,0,0,0), LeftShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+        }
+    },
+    Heavy = {
+        Duration = 0.72,
+        Frames = {
+            {Time=0.00, RightShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+            {Time=0.22, RightShoulder=cf(0,0,0,-1.65,0.35,0), RootJoint=cf(0,0,0,0,-0.28,0)},
+            {Time=0.38, RightShoulder=cf(0,0,0,0.55,0,0), RootJoint=cf(0,0,0,0,0.32,0)},
+            {Time=0.72, RightShoulder=cf(0,0,0,0,0,0), RootJoint=cf(0,0,0,0,0,0)},
+        }
+    },
+}
+return K
+</ProtectedString></Properties></Item></Item><Item class="Folder" referent="RBX4"><Properties><string name="Name">CombatRemotes</string></Properties><Item class="RemoteEvent" referent="RBX5"><Properties><string name="Name">CombatAction</string></Properties></Item><Item class="RemoteEvent" referent="RBX6"><Properties><string name="Name">CombatFeedback</string></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX7"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX8"><Properties><string name="Name">CombatServer</string><ProtectedString name="Source">-- Vexcote Combat Framework | R6 | Server-authoritative combat
+-- Configure damage, timing and sound IDs in CombatConfig below.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Debris = game:GetService("Debris")
+
+local remotes = ReplicatedStorage:WaitForChild("CombatRemotes")
+local combatEvent = remotes:WaitForChild("CombatAction")
+local feedbackEvent = remotes:WaitForChild("CombatFeedback")
+
+local CONFIG = {
+    LightDamage = 8,
+    HeavyDamage = 16,
+    LightCooldown = 0.32,
+    HeavyCooldown = 1.0,
+    ComboReset = 1.15,
+    HitboxSize = Vector3.new(5, 5, 5),
+    HitboxForward = 3.2,
+    LightStun = 0.22,
+    HeavyRagdoll = 1.15,
+    MaxTargetDistance = 9,
+}
+
+local state = {}
+local ragdollState = {}
+
+local function getCharacter(player)
+    local char = player.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health &lt;= 0 then return nil end
+    return char, hum, root
+end
+
+local function setRagdoll(character, duration)
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health &lt;= 0 or ragdollState[character] then return end
+    local motors, constraints, attachments = {}, {}, {}
+    ragdollState[character] = true
+
+    for _, motor in ipairs(character:GetDescendants()) do
+        if motor:IsA("Motor6D") and motor.Part0 and motor.Part1 then
+            local a0 = Instance.new("Attachment")
+            local a1 = Instance.new("Attachment")
+            a0.CFrame = motor.C0
+            a1.CFrame = motor.C1
+            a0.Parent = motor.Part0
+            a1.Parent = motor.Part1
+            local socket = Instance.new("BallSocketConstraint")
+            socket.Attachment0 = a0
+            socket.Attachment1 = a1
+            socket.LimitsEnabled = true
+            socket.UpperAngle = 35
+            socket.TwistLimitsEnabled = true
+            socket.TwistLowerAngle = -25
+            socket.TwistUpperAngle = 25
+            socket.Parent = motor.Parent
+            table.insert(motors, motor)
+            table.insert(constraints, socket)
+            table.insert(attachments, a0)
+            table.insert(attachments, a1)
+            motor.Enabled = false
+        end
+    end
+
+    humanoid.PlatformStand = true
+    humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+
+    task.delay(duration, function()
+        if not character.Parent then return end
+        for _, motor in ipairs(motors) do
+            if motor.Parent then motor.Enabled = true end
+        end
+        for _, obj in ipairs(constraints) do if obj.Parent then obj:Destroy() end end
+        for _, obj in ipairs(attachments) do if obj.Parent then obj:Destroy() end end
+        if humanoid.Parent and humanoid.Health &gt; 0 then
+            humanoid.PlatformStand = false
+            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+        ragdollState[character] = nil
+    end)
+end
+
+local function makeHitEffect(position, heavy)
+    local part = Instance.new("Part")
+    part.Name = "CombatImpact"
+    part.Shape = Enum.PartType.Ball
+    part.Material = Enum.Material.Neon
+    part.Color = heavy and Color3.fromRGB(235, 235, 235) or Color3.fromRGB(175, 175, 175)
+    part.Transparency = 0.25
+    part.Size = heavy and Vector3.new(1.5,1.5,1.5) or Vector3.new(0.8,0.8,0.8)
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CFrame = CFrame.new(position)
+    part.Parent = workspace
+    Debris:AddItem(part, 0.12)
+end
+
+local function attack(player, heavy)
+    local char, hum, root = getCharacter(player)
+    if not char then return end
+    local now = os.clock()
+    local data = state[player] or {lastAttack = 0, combo = 0, lastLight = 0}
+    local cooldown = heavy and CONFIG.HeavyCooldown or CONFIG.LightCooldown
+    if now - data.lastAttack &lt; cooldown then return end
+    data.lastAttack = now
+    if not heavy then
+        data.combo = (now - data.lastLight &gt; CONFIG.ComboReset) and 1 or (data.combo % 4) + 1
+        data.lastLight = now
+    else
+        data.combo = 0
+    end
+    state[player] = data
+
+    -- Small server-side windup; the client animation starts immediately for responsiveness.
+    task.delay(heavy and 0.22 or 0.12, function()
+        local liveChar, liveHum, liveRoot = getCharacter(player)
+        if liveChar ~= char then return end
+        local boxCFrame = liveRoot.CFrame * CFrame.new(0, 0, -CONFIG.HitboxForward)
+        local params = OverlapParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {char}
+        local parts = workspace:GetPartBoundsInBox(boxCFrame, CONFIG.HitboxSize, params)
+        local hitHumanoids = {}
+        for _, part in ipairs(parts) do
+            local model = part:FindFirstAncestorOfClass("Model")
+            local targetHum = model and model:FindFirstChildOfClass("Humanoid")
+            local targetRoot = model and model:FindFirstChild("HumanoidRootPart")
+            if targetHum and targetRoot and targetHum.Health &gt; 0 and model ~= char and not hitHumanoids[targetHum] then
+                if (targetRoot.Position - liveRoot.Position).Magnitude &lt;= CONFIG.MaxTargetDistance then
+                    hitHumanoids[targetHum] = true
+                    targetHum:TakeDamage(heavy and CONFIG.HeavyDamage or CONFIG.LightDamage)
+                    local direction = (targetRoot.Position - liveRoot.Position).Unit
+                    targetRoot.AssemblyLinearVelocity = direction * (heavy and 42 or 18) + Vector3.new(0, heavy and 17 or 4, 0)
+                    if heavy then
+                        setRagdoll(model, CONFIG.HeavyRagdoll)
+                    else
+                        local oldSpeed = targetHum.WalkSpeed
+                        targetHum.WalkSpeed = math.min(oldSpeed, 7)
+                        task.delay(CONFIG.LightStun, function()
+                            if targetHum.Parent and targetHum.Health &gt; 0 then targetHum.WalkSpeed = oldSpeed end
+                        end)
+                    end
+                    makeHitEffect(targetRoot.Position, heavy)
+                    feedbackEvent:FireClient(player, "Hit", targetRoot.Position, heavy)
+                    local targetPlayer = Players:GetPlayerFromCharacter(model)
+                    if targetPlayer then feedbackEvent:FireClient(targetPlayer, "Taken", targetRoot.Position, heavy) end
+                end
+            end
+        end
+    end)
+end
+
+combatEvent.OnServerEvent:Connect(function(player, action)
+    if action == "Light" then
+        attack(player, false)
+    elseif action == "Heavy" then
+        attack(player, true)
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    state[player] = nil
+end)
+</ProtectedString></Properties></Item></Item><Item class="StarterPlayer" referent="RBX9"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX10"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX11"><Properties><string name="Name">CombatClient</string><ProtectedString name="Source">-- Vexcote Combat Framework | Mobile R6 client
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+
+local player = Players.LocalPlayer
+local remotes = ReplicatedStorage:WaitForChild("CombatRemotes")
+local combatEvent = remotes:WaitForChild("CombatAction")
+local feedbackEvent = remotes:WaitForChild("CombatFeedback")
+local Keyframes = require(ReplicatedStorage:WaitForChild("CombatAssets"):WaitForChild("R6Keyframes"))
+
+-- Put your uploaded audio asset IDs here. Leave blank to use silent placeholders.
+local SOUND_IDS = {Swing = "", Hit = "", Heavy = "", Dash = "", Wallrun = ""}
+local function playSound(name, parent)
+    local id = SOUND_IDS[name]
+    if not id or id == "" then return end
+    local sound = Instance.new("Sound")
+    sound.SoundId = "rbxassetid://" .. id
+    sound.Volume = 0.65
+    sound.RollOffMaxDistance = 65
+    sound.Parent = parent or workspace
+    sound:Play()
+    Debris:AddItem(sound, 3)
+end
+
+local character, humanoid, root
+local motors = {}
+local busy = false
+local combo = 0
+local lastCombo = 0
+local blocking = false
+local wallrunning = false
+local wallSide = 0
+local wallStart = 0
+local defaultWalkSpeed = 16
+local renderConnection
+
+local function bindCharacter(char)
+    character = char
+    humanoid = char:WaitForChild("Humanoid")
+    root = char:WaitForChild("HumanoidRootPart")
+    motors = {}
+    for _, name in ipairs({"Right Shoulder","Left Shoulder","RootJoint","Neck","Right Hip","Left Hip"}) do
+        local motor = char:FindFirstChild(name, true)
+        if motor and motor:IsA("Motor6D") then motors[name:gsub(" ","")] = motor end
+    end
+    defaultWalkSpeed = humanoid.WalkSpeed
+end
+if player.Character then bindCharacter(player.Character) end
+player.CharacterAdded:Connect(bindCharacter)
+
+local function interpolate(a,b,alpha)
+    return a:Lerp(b, math.clamp(alpha,0,1))
+end
+
+local function playKeyframeMove(moveName)
+    if not character or not humanoid or humanoid.Health &lt;= 0 then return end
+    local move = Keyframes.Moves[moveName]
+    if not move then return end
+    local frames = move.Frames
+    local base = {}
+    for motorName, motor in pairs(motors) do base[motorName] = motor.Transform end
+    local startTime = os.clock()
+    local connection
+    connection = RunService.RenderStepped:Connect(function()
+        if not character or not character.Parent then connection:Disconnect(); return end
+        local t = os.clock() - startTime
+        local index = 1
+        while index &lt; #frames and t &gt; frames[index+1].Time do index += 1 end
+        local a = frames[index]
+        local b = frames[math.min(index+1,#frames)]
+        local span = math.max(0.001, b.Time-a.Time)
+        local alpha = (t-a.Time)/span
+        for poseName, target in pairs(b) do
+            if poseName ~= "Time" then
+                local motor = motors[poseName]
+                if motor then
+                    local from = a[poseName] or base[poseName] or CFrame.identity
+                    motor.Transform = interpolate(from,target,alpha)
+                end
+            end
+        end
+        if t &gt;= move.Duration then
+            for motorName, motor in pairs(motors) do
+                if motor then motor.Transform = CFrame.identity end
+            end
+            connection:Disconnect()
+        end
+    end)
+end
+
+local function impactVFX(position, heavy)
+    local orb = Instance.new("Part")
+    orb.Shape = Enum.PartType.Ball
+    orb.Anchored = true
+    orb.CanCollide = false
+    orb.CanTouch = false
+    orb.Material = Enum.Material.Neon
+    orb.Color = Color3.fromRGB(220,220,220)
+    orb.Transparency = 0.2
+    orb.Size = Vector3.new(0.5,0.5,0.5)
+    orb.CFrame = CFrame.new(position)
+    orb.Parent = workspace
+    local size = heavy and 5 or 2.4
+    TweenService:Create(orb, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = Vector3.new(size,size,size), Transparency = 1
+    }):Play()
+    Debris:AddItem(orb,0.3)
+end
+
+local function attack(heavy)
+    if busy or not humanoid or humanoid.Health &lt;= 0 or blocking then return end
+    busy = true
+    if heavy then
+        playKeyframeMove("Heavy")
+        playSound("Heavy",root)
+        combatEvent:FireServer("Heavy")
+        task.wait(0.72)
+    else
+        if os.clock()-lastCombo &gt; 1.15 then combo = 0 end
+        combo = combo % 4 + 1
+        lastCombo = os.clock()
+        playKeyframeMove("Light"..combo)
+        playSound("Swing",root)
+        combatEvent:FireServer("Light")
+        task.wait(({0.34,0.36,0.38,0.52})[combo])
+    end
+    busy = false
+end
+
+local function dash()
+    if not root or not humanoid or humanoid.Health &lt;= 0 then return end
+    local direction = humanoid.MoveDirection
+    if direction.Magnitude &lt; 0.1 then direction = root.CFrame.LookVector end
+    root.AssemblyLinearVelocity = Vector3.new(direction.X*58, root.AssemblyLinearVelocity.Y, direction.Z*58)
+    playSound("Dash",root)
+end
+
+local function startWallrun()
+    if wallrunning or not root or not humanoid or humanoid.FloorMaterial ~= Enum.Material.Air then return end
+    local right = root.CFrame.RightVector
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character}
+    local leftHit = workspace:Raycast(root.Position, -right*3, params)
+    local rightHit = workspace:Raycast(root.Position, right*3, params)
+    local hit = rightHit or leftHit
+    if not hit then return end
+    wallrunning = true
+    wallSide = rightHit and 1 or -1
+    wallStart = os.clock()
+    playSound("Wallrun",root)
+    task.spawn(function()
+        while wallrunning and root and humanoid and humanoid.Health &gt; 0 and os.clock()-wallStart &lt; 1.5 do
+            local forward = root.CFrame.LookVector
+            root.AssemblyLinearVelocity = Vector3.new(forward.X*25, 5, forward.Z*25)
+            RunService.Heartbeat:Wait()
+        end
+        wallrunning = false
+    end)
+end
+
+local function makeButton(parent, label, position, size)
+    local button = Instance.new("TextButton")
+    button.Name = label:gsub("%W","") .. "Button"
+    button.AnchorPoint = Vector2.new(0.5,0.5)
+    button.Position = position
+    button.Size = size
+    button.BackgroundColor3 = Color3.fromRGB(95,95,95)
+    button.BackgroundTransparency = 0.38
+    button.BorderSizePixel = 1
+    button.BorderColor3 = Color3.fromRGB(185,185,185)
+    button.Text = label
+    button.TextColor3 = Color3.fromRGB(255,255,255)
+    button.TextSize = 15
+    button.Font = Enum.Font.GothamSemibold
+    button.AutoButtonColor = true
+    button.Parent = parent
+    return button
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "VexcoteCombatGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local attackButton = makeButton(gui,"M1",UDim2.new(0.87,0,0.73,0),UDim2.fromOffset(76,76))
+local heavyButton = makeButton(gui,"HEAVY",UDim2.new(0.72,0,0.83,0),UDim2.fromOffset(82,54))
+local dashButton = makeButton(gui,"DASH",UDim2.new(0.87,0,0.88,0),UDim2.fromOffset(70,48))
+local blockButton = makeButton(gui,"BLOCK",UDim2.new(0.70,0,0.69,0),UDim2.fromOffset(78,48))
+local wallButton = makeButton(gui,"WALLRUN",UDim2.new(0.53,0,0.88,0),UDim2.fromOffset(88,48))
+
+attackButton.Activated:Connect(function() attack(false) end)
+heavyButton.Activated:Connect(function() attack(true) end)
+dashButton.Activated:Connect(dash)
+blockButton.Activated:Connect(function()
+    blocking = not blocking
+    blockButton.BackgroundTransparency = blocking and 0.12 or 0.38
+    if humanoid then humanoid.WalkSpeed = blocking and 7 or defaultWalkSpeed end
+end)
+wallButton.Activated:Connect(startWallrun)
+
+feedbackEvent.OnClientEvent:Connect(function(kind, position, heavy)
+    if kind == "Hit" or kind == "Taken" then
+        impactVFX(position,heavy)
+        if kind == "Hit" then playSound(heavy and "Heavy" or "Hit",root) end
+    end
+end)
+
+-- Touch-first controls; keyboard bindings are included for Studio testing.
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed or UserInputService.TouchEnabled then return end
+    if input.KeyCode == Enum.KeyCode.MouseButton1 then attack(false)
+    elseif input.KeyCode == Enum.KeyCode.R then attack(true)
+    elseif input.KeyCode == Enum.KeyCode.Q then dash()
+    elseif input.KeyCode == Enum.KeyCode.F then
+        blocking = true
+        if humanoid then humanoid.WalkSpeed = 7 end
+    elseif input.KeyCode == Enum.KeyCode.Space then startWallrun() end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.KeyCode == Enum.KeyCode.F then
+        blocking = false
+        if humanoid then humanoid.WalkSpeed = defaultWalkSpeed end
+    end
+end)
+</ProtectedString></Properties></Item></Item></Item><Item class="StarterGui" referent="RBX12"><Properties><string name="Name">StarterGui</string></Properties><Item class="ScreenGui" referent="RBX13"><Properties><string name="Name">CombatHUD</string><bool name="ResetOnSpawn">false</bool><bool name="IgnoreGuiInset">true</bool></Properties></Item></Item></roblox>
